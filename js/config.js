@@ -1,0 +1,1 @@
+window.SISOG_CONFIG = { GAS_URL: 'https://script.google.com/macros/s/AKfycbwg4N1CTxo--nk9Pr6RhEuk7cLWoPjKZdBdoHLDkg9WY5jlpr1UCMQ5Wsiy1kislkOYVA/exec' };
