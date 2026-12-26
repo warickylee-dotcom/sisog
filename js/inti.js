@@ -71,7 +71,7 @@ const kuras = ketuk(() => API.panggil('antrean.kuras', {}, { diam: true }).catch
 
 /* ---------- Data: tampil seketika dari cache, disegarkan di latar ---------- */
 const Data = {
-  c: {}, jalan: {}, antre: null, epoch: 0, SEGAR: 30000,
+  c: {}, jalan: {}, antre: null, epoch: 0, tahan: 0, SEGAR: 30000,
   k: (a, p) => a + '|' + JSON.stringify(p || {}),
   lihat(a, p) { const e = this.c[this.k(a, p)]; return e && e.d; },
   taruh(a, p, d) { this.c[this.k(a, p)] = { d, t: Date.now() }; this.simpan(); },
@@ -85,7 +85,7 @@ const Data = {
     const ep = this.epoch, pr = new Promise((ok, no) => { if (!this.antre) { this.antre = []; setTimeout(() => this.lepas(), 0); } this.antre.push({ aksi: a, data: p || {}, ok, no, latar }); })
       .then(d => {
         if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k];
-        if (ep !== this.epoch && this.c[k]) return this.c[k].d;                 // ada penyimpanan setelah permintaan ini: buang hasil lama
+        if ((ep !== this.epoch || (latar && this.tahan)) && this.c[k]) return this.c[k].d;                 // ada penyimpanan setelah permintaan ini: buang hasil lama
         const l = this.c[k], beda = !l || JSON.stringify(l.d) !== JSON.stringify(d); this.c[k] = { d, t: Date.now() }; this.simpan();
         if (latar && beda) Router.diam(k); return d;
       }, e => { if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k]; if (latar) return null; throw e; });
@@ -110,7 +110,7 @@ const Q = (a, p) => Data.ambil(a, p);
 let _rid = 0;
 async function T(a, p, o = {}) {
   const r = await API.panggil(a, p, { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) });
-  Data.epoch++; Data.basikan(); API.vd = r.vd || API.vd;
+  Data.epoch++; Object.keys(Data.c).forEach(k => { if (!/^(foto|unduh)/.test(k) || a.startsWith('profil')) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
   (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data); });
   const b = (r.sesudah || []).findIndex((x, i) => x.ok && o.sesudah[i][0] === 'boot'); if (b >= 0) Sesi.pasang(r.sesudah[b].data);
   return r.data;
@@ -120,6 +120,16 @@ function tempelTask(d) {
   if (!d || !d.task) return d; const l = Data.lihat('task.list');
   if (l) { const r = { ...d.task }; delete r.deskripsi; delete r.instruksi; delete r.kpi; const i = l.findIndex(t => t.id === r.id), n = l.slice(); if (i >= 0) n[i] = r; else n.push(r); Data.taruh('task.list', {}, n); }
   Data.taruh('task.detail', { id: d.task.id }, d); return d;
+}
+/* Tampilkan hasil seketika, simpan di latar. Jika server menolak, tampilan dikembalikan dan alasannya ditunjukkan. */
+function segera(ubah, kirim, pesan) {
+  const lama = { ...Data.c }; ubah(); const baru = Object.keys(Data.c).filter(k => Data.c[k] !== lama[k]); Data.epoch++; Data.tahan++; if (pesan) UI.toast(pesan); Router.ulang();
+  return kirim().then(r => { Data.tahan--; Router.ulang(); return r; }, e => { Data.tahan--; baru.forEach(k => { if (lama[k]) Data.c[k] = lama[k]; else delete Data.c[k]; }); while ($('#tos').lastChild) $('#tos').lastChild.remove(); UI.galat(e); Router.ulang(); });
+}
+/* Ubah satu task di daftar dan rinciannya tanpa menunggu server. */
+function ubahTask(id, p, aksi) {
+  const l = Data.lihat('task.list'), k = { id }, d = Data.lihat('task.detail', k); if (l) Data.taruh('task.list', {}, l.map(t => t.id === id ? { ...t, ...p } : t));
+  if (d) Data.taruh('task.detail', k, { ...d, task: { ...d.task, ...p }, riwayat: aksi ? [...d.riwayat, { aksi, oleh: Sesi.id, waktu: wkt(kini()), status_baru: p.status || d.task.status }] : d.riwayat });
 }
 const TT = (a, p, o) => T(a, p, o).then(tempelTask);
 
@@ -198,5 +208,13 @@ document.addEventListener('submit', e => { e.preventDefault(); const f = e.targe
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && UI.tumpukan.length) UI.tumpukan[UI.tumpukan.length - 1].tutup(); if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-k],div[data-k]')) { e.preventDefault(); e.target.click(); } if (e.key === 'Tab' && UI.tumpukan.length) { const a = $$('a[href],button:not(:disabled),input:not(:disabled),select,textarea', UI.tumpukan[UI.tumpukan.length - 1].el).filter(x => x.offsetParent); if (a.length) { if (e.shiftKey && document.activeElement === a[0]) { e.preventDefault(); a[a.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === a[a.length - 1]) { e.preventDefault(); a[0].focus(); } } } });
 /* Ambil data lebih dulu ketika kursor atau jari mendekati menu dan task. */
 ['pointerover', 'touchstart', 'focusin'].forEach(n => document.addEventListener(n, e => { const a = e.target.closest && e.target.closest('a[href^="#/"],tr[data-id]'); if (!a || !Sesi.b) return; const [p, q] = a.dataset.id ? ['tugas/' + a.dataset.id] : a.getAttribute('href').slice(2).split('?'), [id, arg] = p.split('/'), hl = Hal[id]; if (hl && hl.muat && (!hl.boleh || hl.boleh())) try { Data.siapkan(hl.muat({ id, arg: arg || '', q: Object.fromEntries(new URLSearchParams(q || '')), s: hl.st || {} })); } catch (x) { } }, { passive: true }));
-document.addEventListener('pointermove', e => { const t = e.target.closest && e.target.closest('[data-tip]'); let p = $('#tip'); if (!t) { if (p) p.remove(); return; } if (!p) { p = document.createElement('div'); p.id = 'tip'; document.body.append(p); } p.textContent = t.dataset.tip; p.style.left = Math.min(e.clientX + 14, innerWidth - p.offsetWidth - 8) + 'px'; p.style.top = Math.max(8, e.clientY - p.offsetHeight - 12) + 'px'; }, { passive: true });
+document.addEventListener('pointermove', e => { const t = e.target.closest && e.target.closest('[data-tip]'); let p = $('#tip'); if (!t) { if (p) p.remove(); return; } if (!p) { p = document.createElement('div'); p.id = 'tip'; document.body.append(p); } p.textContent = t.dataset.tip; const z = Ukuran.z; p.style.left = Math.min(e.clientX / z + 14, innerWidth / z - p.offsetWidth - 8) + 'px'; p.style.top = Math.max(8, e.clientY / z - p.offsetHeight - 12) + 'px'; }, { passive: true });
 Umum.ulang = () => Router.tampil();
+/* Garis fokus hanya untuk pengguna keyboard, tidak muncul saat mengklik dengan mouse. */
+document.addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.dataset.papan = '1'; }); document.addEventListener('pointerdown', () => { delete document.documentElement.dataset.papan; }, { passive: true, capture: true });
+/* Ukuran tampilan. Otomatis: laptop dan monitor selalu memuat tata letak selebar 1707 piksel, sehingga proporsinya sama di semua layar. */
+const Ukuran = {
+  z: 1, v: 'otomatis', awal() { this.pasang(Simpan.ambil('ukuran') || 'otomatis'); },
+  pasang(v) { this.v = v || 'otomatis'; try { localStorage.setItem('sisog_ukuran', JSON.stringify(this.v)); } catch (e) { } const n = parseFloat(this.v), z = innerWidth <= 860 ? 1 : n ? n / 100 : Math.min(1.25, Math.max(.9, innerWidth / 1707)), r = document.documentElement; this.z = Math.round(z * 1000) / 1000; r.style.zoom = this.z === 1 ? '' : this.z; r.style.setProperty('--z', this.z); }
+};
+addEventListener('resize', () => Ukuran.pasang(Ukuran.v));
