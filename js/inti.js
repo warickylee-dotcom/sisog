@@ -1,5 +1,8 @@
 /* inti.js - Mesin aplikasi: pembuat HTML aman, klien API, cache data, router, dan komponen dasar. */
 'use strict';
+/* Mode lihat: aplikasi dibuka di dalam pratinjau Studio sebagai seorang staff. Penyimpanan browser diganti penyimpanan sementara agar sesi asli tidak tersentuh. */
+const LIHAT = window.parent !== window && /[?&]lihat=/.test(location.search);
+if (LIHAT) ['localStorage', 'sessionStorage'].forEach(n => { const m = {}; ['getItem', 'setItem', 'removeItem', 'clear'].forEach((f, i) => Object.defineProperty(m, f, { value: [k => Object.prototype.propertyIsEnumerable.call(m, k) ? m[k] : null, (k, v) => { m[k] = String(v); }, k => { delete m[k]; }, () => { }][i] })); Object.defineProperty(window, n, { configurable: true, value: m }); });
 /* ---------- HTML aman: semua nilai di-escape otomatis kecuali hasil h`` ---------- */
 function Hx(s) { this.s = s; } Hx.prototype.toString = function () { return this.s; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,7 +53,8 @@ const API = {
   async kirim(q, o, coba) {
     let r;
     try {
-      if (window.SISOG_DEMO) r = await window.SISOG_DEMO(q);
+      if (LIHAT) r = await window.parent.SISOG_LIHAT(q);
+      else if (window.SISOG_DEMO) r = await window.SISOG_DEMO(q);
       else {
         const url = window.SISOG_CONFIG.GAS_URL; if (!url) throw new Galat({ kode: 'URL', pesan: 'Alamat server belum diisi. Buka js/config.js dan tempel URL Web App.' });
         const c = new AbortController(), t = setTimeout(() => c.abort(), o.batas || 60000);
@@ -86,7 +90,7 @@ const Data = {
       .then(d => {
         if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k];
         if ((ep !== this.epoch || (latar && this.tahan)) && this.c[k]) return this.c[k].d;                 // ada penyimpanan setelah permintaan ini: buang hasil lama
-        const l = this.c[k], beda = !l || JSON.stringify(l.d) !== JSON.stringify(d); this.c[k] = { d, t: Date.now() }; this.simpan();
+        const l = this.c[k], beda = !l || JSON.stringify(l.d) !== JSON.stringify(d); this.c[k] = { d, t: Date.now() }; this.simpan(); if (a === 'boot' && beda && Sesi.b) Sesi.segar(d);
         if (latar && beda) Router.diam(k); return d;
       }, e => { if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k]; if (latar) return null; throw e; });
     this.jalan[k] = { pr, ep }; return pr;
@@ -110,7 +114,7 @@ const Q = (a, p) => Data.ambil(a, p);
 let _rid = 0;
 async function T(a, p, o = {}) {
   const r = await API.panggil(a, p, { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) });
-  Data.epoch++; Object.keys(Data.c).forEach(k => { if (!/^(foto|unduh)/.test(k) || a.startsWith('profil')) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
+  Data.epoch++; Object.keys(Data.c).forEach(k => { if ((!/^(foto|unduh)/.test(k) || a.startsWith('profil')) && (!k.startsWith('boot') || /^(staf|master|otorisasi|role|project|jadwal|studio|sistem|teks|pref|profil|auth|migrasi|libur)/.test(a))) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
   (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data); });
   const b = (r.sesudah || []).findIndex((x, i) => x.ok && o.sesudah[i][0] === 'boot'); if (b >= 0) Sesi.pasang(r.sesudah[b].data);
   return r.data;
@@ -126,6 +130,8 @@ function segera(ubah, kirim, pesan) {
   const lama = { ...Data.c }; ubah(); const baru = Object.keys(Data.c).filter(k => Data.c[k] !== lama[k]); Data.epoch++; Data.tahan++; if (pesan) UI.toast(pesan); Router.ulang();
   return kirim().then(r => { Data.tahan--; Router.ulang(); return r; }, e => { Data.tahan--; baru.forEach(k => { if (lama[k]) Data.c[k] = lama[k]; else delete Data.c[k]; }); while ($('#tos').lastChild) $('#tos').lastChild.remove(); UI.galat(e); Router.ulang(); });
 }
+/* Sama seperti segera(), untuk data awal (organisasi dan project). */
+function segeraOrg(ubah, kirim, pesan) { const lama = Sesi.b; return segera(() => { Sesi.b = ubah({ ...lama }); Data.taruh('boot', {}, Sesi.b); }, () => kirim().catch(e => { Sesi.b = lama; throw e; }), pesan); }
 /* Ubah satu task di daftar dan rinciannya tanpa menunggu server. */
 function ubahTask(id, p, aksi) {
   const l = Data.lihat('task.list'), k = { id }, d = Data.lihat('task.detail', k); if (l) Data.taruh('task.list', {}, l.map(t => t.id === id ? { ...t, ...p } : t));
@@ -177,7 +183,7 @@ const Router = {
   seq: 0, kini: null,
   urai() { const [a, b] = (location.hash.slice(2) || 'dashboard').split('?'), p = a.split('/'); return { id: p[0], arg: decodeURIComponent(p[1] || ''), q: Object.fromEntries(new URLSearchParams(b || '')) }; },
   async tampil() {
-    const u = this.urai(), hl = Hal[u.id] && (!Hal[u.id].boleh || Hal[u.id].boleh()) ? Hal[u.id] : null; if (!hl) { location.replace('#/dashboard'); return; }
+    const u = this.urai(), hl = Sesi.buka(u.id) ? Hal[u.id] : null; if (!hl) { location.replace('#/dashboard'); return; }
     if (this.kini && this.kini.hal.lepas) this.kini.hal.lepas(this.kini); while (UI.tumpukan.length) UI.tumpukan[0].tutup();
     const s = ++this.seq, ctx = this.kini = { id: u.id, arg: u.arg, q: u.q, hal: hl, s: hl.st = hl.st || {}, seq: s }; if (hl.masuk) hl.masuk(ctx); Shell.tandai(u.id); document.title = hl.judul + ' - ' + (Sesi.b ? Sesi.b.studio.nama : 'SISOG'); scrollTo(0, 0);
     const perlu = hl.muat ? hl.muat(ctx) : [], ada = perlu.every(([a, p]) => Data.lihat(a, p) !== undefined); ctx.perlu = perlu;
