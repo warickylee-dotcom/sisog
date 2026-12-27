@@ -99,18 +99,27 @@ const Ikon = {
   async sumber(s) { if (s.ikon && s.ikon.id) try { return await Media.url(s.ikon.id); } catch (e) { } return s.logo; },
   /* Empat ukuran yang dipakai browser, Android, dan iPhone. */
   async buat(s) { const u = await this.sumber(s); return { 'ikon-192.png': await this.kanvas(u, 192, 0), 'ikon-512.png': await this.kanvas(u, 512, 0), 'ikon-maskable.png': await this.kanvas(u, 512, .13, '#ffffff'), 'apple.png': await this.kanvas(u, 180, .06, '#ffffff') }; },
-  tautan(kecil, apel) { const a = $('link[rel=icon]'), b = $('link[rel=apple-touch-icon]'); if (a) { a.type = 'image/png'; a.href = kecil; } if (b) b.href = apel; },
-  awal() { const k = Simpan.ambil('ikon'); if (k && k.a) this.tautan(k.a, k.b); },
+  tautan(kecil, apel) { const a = $('link[rel=icon]'), b = $('link[rel=apple-touch-icon]'); if (a) { a.type = 'image/png'; a.href = kecil; } if (b && !this.api) b.href = apel; },
+  /* Di Vercel, /api/manifest dan /api/ikon membuat ikon dari logo Studio. HP dan laptop mengambilnya langsung dari server saat aplikasi dipasang. */
+  api: 0,
+  tautApi(v) { const m = $('link[rel=manifest]'), b = $('link[rel=apple-touch-icon]'), a = './api/ikon?u=180&v=' + v; this.api = v; if (m && m.getAttribute('href') !== './api/manifest?v=' + v) m.href = './api/manifest?v=' + v; if (b && b.getAttribute('href') !== a) b.href = a; },
+  async cariApi(s) {
+    if (window.SISOG_DEMO || !/^https?:$/.test(location.protocol)) return; const v = s.logo ? String((s.ikon || {}).id || s.logo.length + s.logo.slice(-12)).replace(/[^\w-]/g, '') : ''; if (!v) { try { localStorage.removeItem('sisog_ikonApi'); } catch (e) { } this.api = 0; return; } if (this.api === v && this.cek === v) return; this.cek = v;
+    try { const r = await fetch('./api/manifest?v=' + v), j = r.ok && /json/.test(r.headers.get('Content-Type')) ? await r.json() : null; if (j && j.icons) { this.tautApi(v); localStorage.setItem('sisog_ikonApi', v); } } catch (e) { }
+  },
+  /* Logo dari versi lama belum punya gambar besar. Dibuatkan sekali dari logo yang sama, tanpa mengubah tampilan. */
+  async lengkapi() { const s = Sesi.b.studio; if (!Sesi.sa() || LIHAT || !s.logo || (s.ikon || {}).id || this.sudah) return; this.sudah = 1; try { const c = await this.kanvas(s.logo, 512, 0), r = (await API.panggil('studio.unggah', { berkas: { nama: 'ikon-aplikasi.png', mime: 'image/png', b64: c.toDataURL('image/png').split(',')[1] } }, { diam: true, batas: 120000 })).data; await T('studio.ikon', { id: r.id, panjang: s.logo.length }, { diam: true, sesudah: BT }); this.pasang(Sesi.b.studio); } catch (e) { console.warn('Ikon besar belum dibuat', e); } },
+  awal() { const k = Simpan.ambil('ikon'); if (k && k.a) this.tautan(k.a, k.b); let v; try { v = localStorage.getItem('sisog_ikonApi'); } catch (e) { } if (v && !window.SISOG_DEMO) this.tautApi(v); },
   /* Service worker menyajikan ikon dan manifest dari simpanan ini, sehingga bookmark dan layar utama ikut berubah. */
   async pasang(s) {
-    if (!s) return; const t = $('meta[name=apple-mobile-web-app-title]'); if (t) t.content = s.nama; const tanda = s.logo ? ((s.ikon || {}).id || s.logo.length + s.logo.slice(-24)) + '|' + s.nama + '|' + s.tema.tombol : '', l = Simpan.ambil('ikon'); if (((l || {}).t || '') === tanda) return;
+    if (!s) return; this.cariApi(s); const t = $('meta[name=apple-mobile-web-app-title]'); if (t) t.content = s.nama; const tanda = s.logo ? ((s.ikon || {}).id || s.logo.length + s.logo.slice(-24)) + '|' + s.nama + '|' + s.tema.tombol : '', l = Simpan.ambil('ikon'); if (((l || {}).t || '') === tanda) return;
     try {
       const c = window.caches && !window.SISOG_DEMO ? await caches.open('sisog-ikon') : null, d = location.origin + location.pathname.replace(/[^/]*$/, ''); if (!tanda) { if (c) await caches.delete('sisog-ikon'); localStorage.removeItem('sisog_ikon'); const a = $('link[rel=icon]'), b = $('link[rel=apple-touch-icon]'); if (a) { a.type = 'image/svg+xml'; a.href = './img/ikon.svg'; } if (b) b.href = './img/apple.png'; }
       else {
         const o = await this.buat(s); if (c) { for (const k in o) { const b = await new Promise(r => o[k].toBlob(r, 'image/png')); await c.put(d + 'img/' + k, new Response(b, { headers: { 'Content-Type': 'image/png' } })); } const m = await (await fetch('./manifest.json?asli=1', { cache: 'no-store' })).json(); m.name = s.nama + ' - ' + s.panjang; m.short_name = s.nama; m.theme_color = s.tema.tombol; const v = '?v=' + Date.now().toString(36); m.icons.forEach(i => { i.src += v; }); await c.put(d + 'manifest.json', new Response(JSON.stringify(m), { headers: { 'Content-Type': 'application/manifest+json' } })); }
         const a = o['ikon-192.png'].toDataURL('image/png'), b = o['apple.png'].toDataURL('image/png'); this.tautan(a, b); try { localStorage.setItem('sisog_ikon', JSON.stringify({ t: tanda, a, b })); } catch (e) { }
       }
-      const mf = $('link[rel=manifest]'); if (mf && navigator.serviceWorker && navigator.serviceWorker.controller) mf.href = './manifest.json?v=' + Date.now().toString(36);
+      const mf = $('link[rel=manifest]'); if (mf && !this.api && navigator.serviceWorker && navigator.serviceWorker.controller) mf.href = './manifest.json?v=' + Date.now().toString(36);
     } catch (e) { console.warn('Ikon aplikasi belum dapat diganti', e); }
   },
   /* Berkas pengganti untuk folder frontend/img di GitHub: cara paling permanen. */
