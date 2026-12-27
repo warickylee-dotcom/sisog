@@ -112,8 +112,16 @@ const Data = {
 const Q = (a, p) => Data.ambil(a, p);
 /* Tulis. o.sesudah = daftar baca yang ikut dikembalikan dalam panggilan yang sama. */
 let _rid = 0;
+/* Penyimpanan yang sedang berjalan. Jendela isian langsung disembunyikan agar bisa lanjut bekerja, dan muncul kembali dengan isinya jika server menolak. */
+const Tulis = {
+  n: 0, t: 0, tunggu: /^(auth|migrasi|email|absen|sistem|profil|dok\.(terbit|template)|studio)/,
+  mulai() { this.n++; clearTimeout(this.t); this.t = setTimeout(() => { let e = $('#smp'); if (!e) { e = document.createElement('div'); e.id = 'smp'; e.setAttribute('role', 'status'); document.body.append(e); } e.innerHTML = '<span class="putar"></span>Menyimpan...'; e.hidden = !this.n; }, 350); },
+  selesai() { if (--this.n <= 0) { this.n = 0; clearTimeout(this.t); const e = $('#smp'); if (e) e.hidden = true; } }
+};
+addEventListener('beforeunload', e => { if (Tulis.n && !LIHAT) { e.preventDefault(); e.returnValue = ''; } });
 async function T(a, p, o = {}) {
-  const r = await API.panggil(a, p, { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) });
+  const jd = !o.diam && !Tulis.tunggu.test(a) && UI.tumpukan.find(x => x.sibuk); if (jd) jd.sembunyi(); if (!o.diam) Tulis.mulai();
+  const r = await API.panggil(a, p, { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) }).finally(() => { if (!o.diam) Tulis.selesai(); });
   Data.epoch++; Object.keys(Data.c).forEach(k => { if ((!/^(foto|unduh)/.test(k) || a.startsWith('profil')) && (!k.startsWith('boot') || /^(staf|master|otorisasi|role|project|jadwal|studio|sistem|teks|pref|profil|auth|migrasi|libur)/.test(a))) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
   (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data); });
   const b = (r.sesudah || []).findIndex((x, i) => x.ok && o.sesudah[i][0] === 'boot'); if (b >= 0) Sesi.pasang(r.sesudah[b].data);
@@ -147,7 +155,7 @@ const UI = {
   modal(o) {
     const w = document.createElement('div'), lama = document.activeElement; w.className = 'tir' + (o.laci ? ' laci' : '');
     w.innerHTML = h`<form class="md ${o.lebar ? 'lebar' : ''}" data-f="${o.kirim ? 'kirim' : ''}" role="dialog" aria-modal="true" aria-label="${o.judul}" novalidate><header>${o.ikon && h`<span class="bul ${o.warna}">${ik(o.ikon)}</span>`}<div class="min0"><h2>${o.judul}</h2>${o.sub && h`<div class="redup kecil">${o.sub}</div>`}</div><button type="button" class="ikon" data-k="tutup" aria-label="Tutup">${ik('x')}</button></header><div class="badan">${typeof o.isi === 'function' ? o.isi() : o.isi}</div>${o.kaki !== false && h`<footer>${o.kaki || h`<button type="button" class="b" data-k="tutup">${o.kirim ? 'Batal' : 'Tutup'}</button>${o.kirim && h`<button class="b ${o.jenis || 'u'}" type="submit">${o.tombol || 'Simpan'}</button>`}`}</footer>`}</form>`;
-    const m = { el: w, o, aksi: { tutup: () => m.tutup(), ...(o.aksi || {}) }, form: { kirim: o.kirim }, ubah: o.ubah || {}, ketik: o.ketik || {}, gambar() { const b = $('.badan', w), s = b.scrollTop; ingatIsian(b, () => { b.innerHTML = o.isi(); }); b.scrollTop = s; }, tutup() { w.remove(); UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; if (o.usai) o.usai(); if (lama && lama.isConnected) lama.focus({ preventScroll: true }); } };
+    const m = { el: w, o, aksi: { tutup: () => m.tutup(), ...(o.aksi || {}) }, form: { kirim: o.kirim }, ubah: o.ubah || {}, ketik: o.ketik || {}, gambar() { const b = $('.badan', w), s = b.scrollTop; ingatIsian(b, () => { b.innerHTML = o.isi(); }); b.scrollTop = s; }, sembunyi() { w.style.display = 'none'; UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; }, muncul() { if (!w.isConnected || w.style.display !== 'none') return; w.style.display = ''; document.body.style.overflow = 'hidden'; UI.tumpukan.push(m); }, tutup() { w.remove(); UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; if (o.usai) o.usai(); if (lama && lama.isConnected) lama.focus({ preventScroll: true }); } };
     document.body.append(w); document.body.style.overflow = 'hidden'; UI.tumpukan.push(m); let turun; w.addEventListener('pointerdown', e => { turun = e.target === w; }); w.addEventListener('click', e => { if (e.target === w && turun && !o.kirim) m.tutup(); });
     const f = $('.badan input:not([type=hidden]):not(:disabled),.badan textarea,.badan select', w); if (f && innerWidth > 860) f.focus(); else $('.md', w).focus(); if (o.pasang) o.pasang(m); return m;
   },
@@ -193,6 +201,7 @@ const Router = {
   },
   gambar(ctx, baru) {
     const el = $('#isi'), d = (ctx.perlu || []).map(([a, p]) => Data.lihat(a, p)); if (d.some(x => x === undefined)) return;
+    el.inert = ctx.id === 'tugas' && !!(d[1] && d[1].sementara);   /* task baru masih dikirim: boleh dilihat, belum boleh diubah */
     const f = () => { el.innerHTML = ctx.hal.isi(ctx, ...d); }; if (baru) { f(); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } else ingatIsian(el, f); if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka();
   },
   /* Gambar ulang halaman aktif tanpa kedip. Halaman formulir (beku) tidak disentuh. */
@@ -210,7 +219,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => { const t = e.target.closest('[data-c]'); if (t) { const [f, c] = cariAksi('ubah', t.dataset.c); if (f) f(t, c, e); } });
 document.addEventListener('input', e => { const f = e.target.closest('.f.sl'); if (f) { f.classList.remove('sl'); const m = f.querySelector('em'); if (m) m.remove(); } const t = e.target.closest('[data-i]'); if (t) { const [g, c] = cariAksi('ketik', t.dataset.i); if (g) g(t, c, e); } });
-document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, m = UI.tumpukan.find(x => x.el.contains(f)), g = m ? m.form[f.dataset.f] : (Router.kini && Router.kini.hal.form && Router.kini.hal.form[f.dataset.f]) || Umum['f_' + f.dataset.f]; if (g) kerja(e.submitter || f.querySelector('[type=submit]'), async () => g(isian(f), m || Router.kini, f, e.submitter)); });
+document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, m = UI.tumpukan.find(x => x.el.contains(f)), g = m ? m.form[f.dataset.f] : (Router.kini && Router.kini.hal.form && Router.kini.hal.form[f.dataset.f]) || Umum['f_' + f.dataset.f]; if (g) kerja(e.submitter || f.querySelector('[type=submit]'), async () => { if (!m) return g(isian(f), Router.kini, f, e.submitter); m.sibuk = true; try { return await g(isian(f), m, f, e.submitter); } finally { m.sibuk = false; m.muncul(); } }); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && UI.tumpukan.length) UI.tumpukan[UI.tumpukan.length - 1].tutup(); if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-k],div[data-k]')) { e.preventDefault(); e.target.click(); } if (e.key === 'Tab' && UI.tumpukan.length) { const a = $$('a[href],button:not(:disabled),input:not(:disabled),select,textarea', UI.tumpukan[UI.tumpukan.length - 1].el).filter(x => x.offsetParent); if (a.length) { if (e.shiftKey && document.activeElement === a[0]) { e.preventDefault(); a[a.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === a[a.length - 1]) { e.preventDefault(); a[0].focus(); } } } });
 /* Ambil data lebih dulu ketika kursor atau jari mendekati menu dan task. */
 ['pointerover', 'touchstart', 'focusin'].forEach(n => document.addEventListener(n, e => { const a = e.target.closest && e.target.closest('a[href^="#/"],tr[data-id]'); if (!a || !Sesi.b) return; const [p, q] = a.dataset.id ? ['tugas/' + a.dataset.id] : a.getAttribute('href').slice(2).split('?'), [id, arg] = p.split('/'), hl = Hal[id]; if (hl && hl.muat && (!hl.boleh || hl.boleh())) try { Data.siapkan(hl.muat({ id, arg: arg || '', q: Object.fromEntries(new URLSearchParams(q || '')), s: hl.st || {} })); } catch (x) { } }, { passive: true }));
