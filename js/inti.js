@@ -106,7 +106,7 @@ const Data = {
   },
   basikan(awal) { Object.keys(this.c).forEach(k => { if (!awal || k.startsWith(awal)) this.c[k].basi = true; }); },
   siapkan(list) { list.forEach(([a, p]) => { const k = this.k(a, p); if (!this.c[k] && !this.jalan[k]) this.jaring(a, p, k, true); }); },
-  simpan: ketuk(() => { if (!API.token) return; const o = {}; Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas|laporan)/.test(k)).sort((a, b) => Data.c[b].t - Data.c[a].t).slice(0, 40).forEach(k => { o[k] = Data.c[k]; }); Simpan.taruh('data', { u: Sesi.id, o }); }, 900),
+  simpan: ketuk(() => { if (!API.token) return; const o = {}; Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas|laporan|audit)/.test(k)).sort((a, b) => Data.c[b].t - Data.c[a].t).slice(0, 60).forEach(k => { o[k] = Data.c[k]; }); Simpan.taruh('data', { u: Sesi.id, o }); }, 900),
   pulih() { const s = Simpan.ambil('data'); if (s && s.u === Sesi.id) Object.keys(s.o).forEach(k => { this.c[k] = Object.assign(s.o[k], { basi: true }); }); }
 };
 const Q = (a, p) => Data.ambil(a, p);
@@ -114,17 +114,25 @@ const Q = (a, p) => Data.ambil(a, p);
 let _rid = 0;
 /* Penyimpanan yang sedang berjalan. Jendela isian langsung disembunyikan agar bisa lanjut bekerja, dan muncul kembali dengan isinya jika server menolak. */
 const Tulis = {
-  n: 0, t: 0, tunggu: /^(auth|migrasi|email|absen|sistem|profil|dok\.(terbit|template)|studio)/,
+  /* Penyimpanan sejenis dikirim berurutan, sehingga klik cepat berkali-kali tetap tersimpan sesuai urutannya. */
+  jalur: {}, kirim: 0, urut(a, f) { const k = a.split('.')[0]; if (/^(auth|chat|sistem|studio|email|migrasi|dok|absen|profil)$/.test(k) || /lampir/.test(a)) return f(); const p = this.jalur[k], n = p ? p.then(f, f) : f(); this.jalur[k] = n; const s = () => { if (this.jalur[k] === n) delete this.jalur[k]; }; n.then(s, s); return n; },
+  n: 0, t: 0, tunggu: /^(auth|migrasi|email|absen\.kirim|sistem|profil|dok\.(terbit|template)|studio)/,
   mulai() { this.n++; clearTimeout(this.t); this.t = setTimeout(() => { let e = $('#smp'); if (!e) { e = document.createElement('div'); e.id = 'smp'; e.setAttribute('role', 'status'); document.body.append(e); } e.innerHTML = '<span class="putar"></span>Menyimpan...'; e.hidden = !this.n; }, 350); },
   selesai() { if (--this.n <= 0) { this.n = 0; clearTimeout(this.t); const e = $('#smp'); if (e) e.hidden = true; } }
 };
 addEventListener('beforeunload', e => { if (Tulis.n && !LIHAT) { e.preventDefault(); e.returnValue = ''; } });
+/* o.kira = perkiraan hasil yang langsung ditampilkan. Balasan server menggantinya; jika ditolak, tampilan dan isian dikembalikan. */
 async function T(a, p, o = {}) {
-  const jd = !o.diam && !Tulis.tunggu.test(a) && UI.tumpukan.find(x => x.sibuk); if (jd) jd.sembunyi(); if (!o.diam) Tulis.mulai();
-  const r = await API.panggil(a, p, { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) }).finally(() => { if (!o.diam) Tulis.selesai(); });
+  const jd = !o.diam && !Tulis.tunggu.test(a) && UI.tumpukan.find(x => x.sibuk); if (jd) jd.sembunyi(); if (!o.diam) Tulis.mulai(); let batal, tahan = 0; const lepas = () => { if (tahan) { tahan = 0; Data.tahan--; } };
+  if (o.kira) { const lama = { ...Data.c }, lb = Sesi.b; o.kira(); if (Sesi.b !== lb) Data.taruh('boot', {}, Sesi.b); const baru = [...new Set(Object.keys(Data.c).concat(Object.keys(lama)))].filter(k => Data.c[k] !== lama[k]); Data.epoch++; tahan = 1; Data.tahan++; batal = () => { baru.forEach(k => { if (lama[k]) Data.c[k] = { ...lama[k], basi: true }; else delete Data.c[k]; }); Sesi.b = lb; Router.ulang(); }; Router.ulang(); }
+  const op = { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) }; Tulis.kirim++;
+  const r = await Tulis.urut(a, () => API.panggil(a, p, op)).finally(() => { Tulis.kirim--; }).catch(e => { lepas(); if (batal) batal(); throw e; }).finally(() => { lepas(); if (!o.diam) Tulis.selesai(); }); if (jd) jd.beres = true;
   Data.epoch++; Object.keys(Data.c).forEach(k => { if ((!/^(foto|unduh)/.test(k) || a.startsWith('profil')) && (!k.startsWith('boot') || /^(staf|master|otorisasi|role|project|jadwal|studio|sistem|teks|pref|profil|auth|migrasi|libur)/.test(a))) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
+  /* Masih ada penyimpanan lain yang berjalan: balasan ini belum memuatnya, jadi layar dibiarkan dan data diambil ulang setelah semuanya selesai. */
+  if (Tulis.kirim) { Tulis.tunda = true; return r.data; }
   (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data); });
   const b = (r.sesudah || []).findIndex((x, i) => x.ok && o.sesudah[i][0] === 'boot'); if (b >= 0) Sesi.pasang(r.sesudah[b].data);
+  if (Tulis.tunda) { Tulis.tunda = false; setTimeout(() => { Data.basikan(); if (Sesi.b) Data.jaring('boot', {}, 'boot|{}', true); Router.diam(); }, 50); }
   return r.data;
 }
 /* Balasan aksi task memuat task terbaru: tempel langsung ke daftar dan detail tanpa panggilan tambahan. */
@@ -138,6 +146,11 @@ function segera(ubah, kirim, pesan) {
   const lama = { ...Data.c }; ubah(); const baru = Object.keys(Data.c).filter(k => Data.c[k] !== lama[k]); Data.epoch++; Data.tahan++; if (pesan) UI.toast(pesan); Router.ulang();
   return kirim().then(r => { Data.tahan--; Router.ulang(); return r; }, e => { Data.tahan--; baru.forEach(k => { if (lama[k]) Data.c[k] = lama[k]; else delete Data.c[k]; }); while ($('#tos').lastChild) $('#tos').lastChild.remove(); UI.galat(e); Router.ulang(); });
 }
+/* Perkiraan isi daftar setelah menyimpan: ubah baris yang ada atau tambahkan baris sementara sampai balasan server datang. */
+const kiraBaris = (l, id, o, hapus) => hapus ? l.filter(x => x.id !== id) : id ? l.map(x => x.id === id ? { ...x, ...o } : x) : [...l, { ...o, id: 'TMP' + Date.now() }];
+const kiraData = (k, id, o, hapus) => () => { const l = Data.lihat(k); if (l) Data.taruh(k, {}, kiraBaris(l, id, o, hapus)); };
+const kiraOrg = (k, id, o, hapus) => () => { Sesi.b = { ...Sesi.b, [k]: kiraBaris(Sesi.b[k] || [], id, o, hapus) }; };
+const yt = v => v ? 'Y' : '';
 /* Sama seperti segera(), untuk data awal (organisasi dan project). */
 function segeraOrg(ubah, kirim, pesan) { const lama = Sesi.b; return segera(() => { Sesi.b = ubah({ ...lama }); Data.taruh('boot', {}, Sesi.b); }, () => kirim().catch(e => { Sesi.b = lama; throw e; }), pesan); }
 /* Ubah satu task di daftar dan rinciannya tanpa menunggu server. */
@@ -155,7 +168,7 @@ const UI = {
   modal(o) {
     const w = document.createElement('div'), lama = document.activeElement; w.className = 'tir' + (o.laci ? ' laci' : '');
     w.innerHTML = h`<form class="md ${o.lebar ? 'lebar' : ''}" data-f="${o.kirim ? 'kirim' : ''}" role="dialog" aria-modal="true" aria-label="${o.judul}" novalidate><header>${o.ikon && h`<span class="bul ${o.warna}">${ik(o.ikon)}</span>`}<div class="min0"><h2>${o.judul}</h2>${o.sub && h`<div class="redup kecil">${o.sub}</div>`}</div><button type="button" class="ikon" data-k="tutup" aria-label="Tutup">${ik('x')}</button></header><div class="badan">${typeof o.isi === 'function' ? o.isi() : o.isi}</div>${o.kaki !== false && h`<footer>${o.kaki || h`<button type="button" class="b" data-k="tutup">${o.kirim ? 'Batal' : 'Tutup'}</button>${o.kirim && h`<button class="b ${o.jenis || 'u'}" type="submit">${o.tombol || 'Simpan'}</button>`}`}</footer>`}</form>`;
-    const m = { el: w, o, aksi: { tutup: () => m.tutup(), ...(o.aksi || {}) }, form: { kirim: o.kirim }, ubah: o.ubah || {}, ketik: o.ketik || {}, gambar() { const b = $('.badan', w), s = b.scrollTop; ingatIsian(b, () => { b.innerHTML = o.isi(); }); b.scrollTop = s; }, sembunyi() { w.style.display = 'none'; UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; }, muncul() { if (!w.isConnected || w.style.display !== 'none') return; w.style.display = ''; document.body.style.overflow = 'hidden'; UI.tumpukan.push(m); }, tutup() { w.remove(); UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; if (o.usai) o.usai(); if (lama && lama.isConnected) lama.focus({ preventScroll: true }); } };
+    const m = { el: w, o, aksi: { tutup: () => m.tutup(), ...(o.aksi || {}) }, form: { kirim: o.kirim }, ubah: o.ubah || {}, ketik: o.ketik || {}, gambar() { const b = $('.badan', w), s = b.scrollTop; ingatIsian(b, () => { b.innerHTML = o.isi(); }); b.scrollTop = s; }, sembunyi() { w.style.display = 'none'; UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; }, muncul() { if (!w.isConnected || w.style.display !== 'none') return; if (m.beres) return m.tutup(); w.style.display = ''; document.body.style.overflow = 'hidden'; UI.tumpukan.push(m); }, tutup() { w.remove(); UI.tumpukan = UI.tumpukan.filter(x => x !== m); if (!UI.tumpukan.length) document.body.style.overflow = ''; if (o.usai) o.usai(); if (lama && lama.isConnected) lama.focus({ preventScroll: true }); } };
     document.body.append(w); document.body.style.overflow = 'hidden'; UI.tumpukan.push(m); let turun; w.addEventListener('pointerdown', e => { turun = e.target === w; }); w.addEventListener('click', e => { if (e.target === w && turun && !o.kirim) m.tutup(); });
     const f = $('.badan input:not([type=hidden]):not(:disabled),.badan textarea,.badan select', w); if (f && innerWidth > 860) f.focus(); else $('.md', w).focus(); if (o.pasang) o.pasang(m); return m;
   },
@@ -196,13 +209,13 @@ const Router = {
     const s = ++this.seq, ctx = this.kini = { id: u.id, arg: u.arg, q: u.q, hal: hl, s: hl.st = hl.st || {}, seq: s }; if (hl.masuk) hl.masuk(ctx); Shell.tandai(u.id); document.title = hl.judul + ' - ' + (Sesi.b ? Sesi.b.studio.nama : 'SISOG'); scrollTo(0, 0);
     const perlu = hl.muat ? hl.muat(ctx) : [], ada = perlu.every(([a, p]) => Data.lihat(a, p) !== undefined); ctx.perlu = perlu;
     if (ada) { this.gambar(ctx, true); perlu.forEach(([a, p]) => Q(a, p)); return; }
-    const t = setTimeout(() => { if (s === this.seq) $('#isi').innerHTML = (hl.awal && hl.awal(ctx)) || UI.kerangka(); }, 60);
-    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) this.gambar(ctx, true); } catch (e) { if (s === this.seq) $('#isi').innerHTML = h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`; } finally { clearTimeout(t); }
+    const t = setTimeout(() => { if (s === this.seq) $('#isi').innerHTML = bingkaiAtur(u.id, (hl.awal && hl.awal(ctx)) || UI.kerangka()); }, 60);
+    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) this.gambar(ctx, true); } catch (e) { if (s === this.seq) $('#isi').innerHTML = bingkaiAtur(u.id, h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`); } finally { clearTimeout(t); }
   },
   gambar(ctx, baru) {
     const el = $('#isi'), d = (ctx.perlu || []).map(([a, p]) => Data.lihat(a, p)); if (d.some(x => x === undefined)) return;
     el.inert = ctx.id === 'tugas' && !!(d[1] && d[1].sementara);   /* task baru masih dikirim: boleh dilihat, belum boleh diubah */
-    const f = () => { el.innerHTML = ctx.hal.isi(ctx, ...d); }; if (baru) { f(); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } else ingatIsian(el, f); if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka();
+    const f = () => { el.innerHTML = bingkaiAtur(ctx.id, ctx.hal.isi(ctx, ...d)); }; if (baru) { f(); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } else ingatIsian(el, f); if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka();
   },
   /* Gambar ulang halaman aktif tanpa kedip. Halaman formulir (beku) tidak disentuh. */
   ulang() { const c = this.kini; if (c && !c.hal.beku) { c.perlu = c.hal.muat ? c.hal.muat(c) : []; if (c.perlu.every(([a, p]) => Data.lihat(a, p) !== undefined)) { this.gambar(c); c.perlu.forEach(([a, p]) => { const e = Data.c[Data.k(a, p)]; if (e.basi) Q(a, p); }); } else this.tampil(); } },
@@ -215,7 +228,7 @@ const Umum = {};
 function cariAksi(jenis, nama) { const m = UI.tumpukan[UI.tumpukan.length - 1]; if (m && m[jenis] && m[jenis][nama]) return [m[jenis][nama], m]; const c = Router.kini; if (c && c.hal[jenis] && c.hal[jenis][nama]) return [c.hal[jenis][nama], c]; return Umum[nama] ? [Umum[nama], c] : [null]; }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-k],[data-g]'); if (!t || t.disabled) return; if (e.target.closest('[data-henti]') && !e.target.closest('[data-henti]').contains(t)) return;
-  const [f, c] = t.dataset.g ? [Umum[t.dataset.g], Router.kini] : cariAksi('aksi', t.dataset.k); if (f) { if (t.tagName !== 'INPUT') e.preventDefault(); f(t, c, e); }
+  const [f, c] = t.dataset.g ? [Umum[t.dataset.g], Router.kini] : cariAksi('aksi', t.dataset.k); if (f) { if (t.tagName !== 'INPUT') e.preventDefault(); if (/^TMP/.test(t.dataset.v || '')) return UI.toast('Data ini masih disimpan. Coba lagi sebentar.', 'nf'); f(t, c, e); }
 });
 document.addEventListener('change', e => { const t = e.target.closest('[data-c]'); if (t) { const [f, c] = cariAksi('ubah', t.dataset.c); if (f) f(t, c, e); } });
 document.addEventListener('input', e => { const f = e.target.closest('.f.sl'); if (f) { f.classList.remove('sl'); const m = f.querySelector('em'); if (m) m.remove(); } const t = e.target.closest('[data-i]'); if (t) { const [g, c] = cariAksi('ketik', t.dataset.i); if (g) g(t, c, e); } });
@@ -224,6 +237,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && UI.tumpuka
 /* Ambil data lebih dulu ketika kursor atau jari mendekati menu dan task. */
 ['pointerover', 'touchstart', 'focusin'].forEach(n => document.addEventListener(n, e => { const a = e.target.closest && e.target.closest('a[href^="#/"],tr[data-id]'); if (!a || !Sesi.b) return; const [p, q] = a.dataset.id ? ['tugas/' + a.dataset.id] : a.getAttribute('href').slice(2).split('?'), [id, arg] = p.split('/'), hl = Hal[id]; if (hl && hl.muat && (!hl.boleh || hl.boleh())) try { Data.siapkan(hl.muat({ id, arg: arg || '', q: Object.fromEntries(new URLSearchParams(q || '')), s: hl.st || {} })); } catch (x) { } }, { passive: true }));
 document.addEventListener('pointermove', e => { const t = e.target.closest && e.target.closest('[data-tip]'); let p = $('#tip'); if (!t) { if (p) p.remove(); return; } if (!p) { p = document.createElement('div'); p.id = 'tip'; document.body.append(p); } p.textContent = t.dataset.tip; const z = Ukuran.z; p.style.left = Math.min(e.clientX / z + 14, innerWidth / z - p.offsetWidth - 8) + 'px'; p.style.top = Math.max(8, e.clientY / z - p.offsetHeight - 12) + 'px'; }, { passive: true });
+/* Keterangan grafik hilang saat halaman digulir, diklik, berpindah, atau kursor keluar layar. */
+const tipHapus = () => { const p = $('#tip'); if (p) p.remove(); }; document.addEventListener('scroll', tipHapus, { passive: true, capture: true }); document.addEventListener('pointerdown', tipHapus, { passive: true }); document.documentElement.addEventListener('pointerleave', tipHapus); addEventListener('hashchange', tipHapus); addEventListener('blur', tipHapus);
 Umum.ulang = () => Router.tampil();
 /* Garis fokus hanya untuk pengguna keyboard, tidak muncul saat mengklik dengan mouse. */
 document.addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.dataset.papan = '1'; }); document.addEventListener('pointerdown', () => { delete document.documentElement.dataset.papan; }, { passive: true, capture: true });
