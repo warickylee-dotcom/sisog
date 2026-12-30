@@ -71,6 +71,8 @@ const API = {
     return r;
   }
 };
+/* Fitur yang memerlukan backend 1.9 atau lebih baru. */
+const versi19 = () => !/^(1\.[0-8]\.|$)/.test((Sesi.b || {}).versi || '');
 const kuras = ketuk(() => API.panggil('antrean.kuras', {}, { diam: true }).catch(() => { }), 700);
 
 /* ---------- Data: tampil seketika dari cache, disegarkan di latar ---------- */
@@ -78,40 +80,48 @@ const Data = {
   c: {}, jalan: {}, antre: null, epoch: 0, tahan: 0, SEGAR: 30000,
   k: (a, p) => a + '|' + JSON.stringify(p || {}),
   lihat(a, p) { const e = this.c[this.k(a, p)]; return e && e.d; },
-  taruh(a, p, d) { this.c[this.k(a, p)] = { d, t: Date.now() }; this.simpan(); },
+  taruh(a, p, d, s) { const k = this.k(a, p); this.c[k] = { d, t: Date.now(), s: s ? this.cap(s) : (this.c[k] || {}).s }; this.simpan(); },
+  /* Waktu server saat data diambil, dikurangi sedikit agar tidak ada perubahan yang terlewat. */
+  cap: t => wkt(t - 5000),
+  /* Gabungkan perubahan ke daftar task yang sudah ada. null = ada task yang belum dikenal, jadi daftar lengkap harus diambil. */
+  gabung(l, b) { const m = new Map(l.map(t => [t.id, t])); let u = 0; b.baris.forEach(t => { if (JSON.stringify(m.get(t.id)) !== JSON.stringify(t)) { m.set(t.id, t); u = 1; } }); if (b.ids.some(i => !m.has(i))) return null; return !u && b.ids.length === l.length ? l : b.ids.map(i => m.get(i)); },
   ambil(a, p) {
     const k = this.k(a, p), e = this.c[k];
     if (e) { if (e.basi || Date.now() - e.t > this.SEGAR) this.jaring(a, p, k, true); return Promise.resolve(e.d); }
     return this.jaring(a, p, k, false);
   },
   jaring(a, p, k, latar) {
-    if (this.jalan[k] && this.jalan[k].ep === this.epoch) return this.jalan[k].pr;
-    const ep = this.epoch, pr = new Promise((ok, no) => { if (!this.antre) { this.antre = []; setTimeout(() => this.lepas(), 0); } this.antre.push({ aksi: a, data: p || {}, ok, no, latar }); })
+    if (this.jalan[k] && this.jalan[k].ep === this.epoch && (latar || !this.jalan[k].antre)) return this.jalan[k].pr;
+    const ep = this.epoch, e0 = this.c[k], bd = a === 'task.list' && e0 && e0.s && versi19() && !LIHAT, rq = { aksi: bd ? 'task.beda' : a, data: bd ? { sejak: e0.s } : p || {}, latar, k }, pr = new Promise((ok, no) => { if (!this.antre) { this.antre = []; setTimeout(() => this.lepas(), 0); } rq.ok = ok; rq.no = no; this.antre.push(rq); })
       .then(d => {
         if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k];
-        if ((ep !== this.epoch || (latar && this.tahan)) && this.c[k]) return this.c[k].d;                 // ada penyimpanan setelah permintaan ini: buang hasil lama
-        const l = this.c[k], beda = !l || JSON.stringify(l.d) !== JSON.stringify(d); this.c[k] = { d, t: Date.now() }; this.simpan(); if (a === 'boot' && beda && Sesi.b) Sesi.segar(d);
+        if ((ep !== this.epoch || (latar && this.tahan)) && this.c[k]) return this.c[k].d;   // ada penyimpanan setelah permintaan ini: buang hasil lama
+        const l = this.c[k]; if (bd) { d = l && this.gabung(l.d, d); if (!d) { if (l) delete l.s; return this.jaring(a, p, k, latar); } } const beda = !l || (l.d !== d && JSON.stringify(l.d) !== JSON.stringify(d)); this.c[k] = { d, t: Date.now(), s: rq.t && this.cap(rq.t) }; this.simpan(); if (a === 'boot' && beda && Sesi.b) Sesi.segar(d);
         if (latar && beda) Router.diam(k); return d;
       }, e => { if (this.jalan[k] && this.jalan[k].pr === pr) delete this.jalan[k]; if (latar) return null; throw e; });
-    this.jalan[k] = { pr, ep }; return pr;
+    this.jalan[k] = { pr, ep, antre: latar === 2 }; return pr;
   },
   /* Semua permintaan baca pada saat yang sama digabung menjadi satu panggilan. */
   async lepas() {
-    const q = this.antre; this.antre = null;
-    while (q.length) {
-      const b = q.splice(0, 10), diam = b.every(x => x.latar);
-      if (b.length === 1) { API.panggil(b[0].aksi, b[0].data, { diam }).then(r => b[0].ok(r.data), b[0].no); continue; }
-      API.panggil('batch', { calls: b.map(x => ({ aksi: x.aksi, data: x.data })) }, { diam }).then(r => b.forEach((x, i) => { const y = r.data[i]; if (y.ok) x.ok(y.data); else { if (y.error.kode === 'AUTH') Sesi.akhir(y.error.pesan); x.no(new Galat(y.error)); } }), e => b.forEach(x => x.no(e)));
-    }
+    const q = this.antre, dp = q.filter(x => x.latar !== 2), bl = q.filter(x => x.latar === 2); this.antre = null; while (dp.length) this.kirim(dp.splice(0, 10));
+    /* Pengambilan lebih awal (menu yang belum dibuka) dikirim paling banyak dua sekaligus, agar permintaan yang sedang ditunggu pengguna selalu dilayani lebih dulu oleh server. */
+    while (bl.length) { const b = bl.splice(0, 10), jl = this.gilir = (this.gilir + 1) % 2; this.latar[jl] = this.latar[jl].then(() => { b.forEach(x => { const j = this.jalan[x.k]; if (j) j.antre = false; }); const s = b.filter(x => { const e = this.c[x.k]; if (!e || e.basi || Date.now() - e.t > 5000) return true; x.ok(e.d); return false; }); return s.length ? this.kirim(s) : 0; }).catch(() => { }); }
+  },
+  latar: [Promise.resolve(), Promise.resolve()], gilir: 0,
+  kirim(b) {
+    const diam = b.every(x => x.latar); if (b.length === 1) return API.panggil(b[0].aksi, b[0].data, { diam }).then(r => { b[0].t = r.t; b[0].ok(r.data); }, b[0].no);
+    return API.panggil('batch', { calls: b.map(x => ({ aksi: x.aksi, data: x.data })) }, { diam }).then(r => b.forEach((x, i) => { const y = r.data[i]; x.t = r.t; if (y.ok) x.ok(y.data); else { if (y.error.kode === 'AUTH') Sesi.akhir(y.error.pesan); x.no(new Galat(y.error)); } }), e => b.forEach(x => x.no(e)));
   },
   basikan(awal) { Object.keys(this.c).forEach(k => { if (!awal || k.startsWith(awal)) this.c[k].basi = true; }); },
-  siapkan(list) { list.forEach(([a, p]) => { const k = this.k(a, p); if (!this.c[k] && !this.jalan[k]) this.jaring(a, p, k, true); }); },
-  simpan: ketuk(() => { if (!API.token) return; const o = {}; Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas|laporan|audit)/.test(k)).sort((a, b) => Data.c[b].t - Data.c[a].t).slice(0, 60).forEach(k => { o[k] = Data.c[k]; }); Simpan.taruh('data', { u: Sesi.id, o }); }, 900),
-  pulih() { const s = Simpan.ambil('data'); if (s && s.u === Sesi.id) Object.keys(s.o).forEach(k => { this.c[k] = Object.assign(s.o[k], { basi: true }); }); }
+  siapkan(list) { list.forEach(([a, p]) => { const k = this.k(a, p); if (!this.c[k] && !this.jalan[k]) this.jaring(a, p, k, 2); }); },
+  simpan: ketuk(() => (window.requestIdleCallback || setTimeout)(() => { if (!API.token) return; const o = {}; Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas|laporan|audit)/.test(k)).sort((a, b) => Data.c[b].t - Data.c[a].t).slice(0, 60).forEach(k => { o[k] = Data.c[k]; }); Simpan.taruh('data', { u: Sesi.id, o }); }), 900),
+  pulih() { const s = Simpan.ambil('data'); if (s && s.u === Sesi.id) Object.keys(s.o).forEach(k => { this.c[k] = Object.assign(s.o[k], { basi: true, s: undefined }); }); }
 };
 const Q = (a, p) => Data.ambil(a, p);
 /* Tulis. o.sesudah = daftar baca yang ikut dikembalikan dalam panggilan yang sama. */
 let _rid = 0;
+/* Penyimpanan yang hanya menyentuh datanya sendiri tidak membuat data lain diambil ulang. */
+const HANYA = { kas: /^(kas|notif|audit)/, progres: /^progres/, chat: /^(chat|notif)/, notif: /^notif/ };
 /* Penyimpanan yang sedang berjalan. Jendela isian langsung disembunyikan agar bisa lanjut bekerja, dan muncul kembali dengan isinya jika server menolak. */
 const Tulis = {
   /* Penyimpanan sejenis dikirim berurutan, sehingga klik cepat berkali-kali tetap tersimpan sesuai urutannya. */
@@ -127,10 +137,10 @@ async function T(a, p, o = {}) {
   if (o.kira) { const lama = { ...Data.c }, lb = Sesi.b; o.kira(); if (Sesi.b !== lb) Data.taruh('boot', {}, Sesi.b); const baru = [...new Set(Object.keys(Data.c).concat(Object.keys(lama)))].filter(k => Data.c[k] !== lama[k]); Data.epoch++; tahan = 1; Data.tahan++; batal = () => { baru.forEach(k => { if (lama[k]) Data.c[k] = { ...lama[k], basi: true }; else delete Data.c[k]; }); Sesi.b = lb; Router.ulang(); }; Router.ulang(); }
   const op = { ...o, rid: o.rid || Date.now().toString(36) + (++_rid) + Math.random().toString(36).slice(2, 7) }; Tulis.kirim++;
   const r = await Tulis.urut(a, () => API.panggil(a, p, op)).finally(() => { Tulis.kirim--; }).catch(e => { lepas(); if (batal) batal(); throw e; }).finally(() => { lepas(); if (!o.diam) Tulis.selesai(); }); if (jd) jd.beres = true;
-  Data.epoch++; Object.keys(Data.c).forEach(k => { if ((!/^(foto|unduh)/.test(k) || a.startsWith('profil')) && (!k.startsWith('boot') || /^(staf|master|otorisasi|role|project|jadwal|studio|sistem|teks|pref|profil|auth|migrasi|libur)/.test(a))) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
+  const hy = HANYA[a.split('.')[0]]; Data.epoch++; Object.keys(Data.c).forEach(k => { if (hy && !hy.test(k)) return; if ((!/^(foto|unduh)/.test(k) || a.startsWith('profil')) && (!k.startsWith('boot') || /^(staf|master|otorisasi|role|project|jadwal|studio|sistem|teks|pref|profil|auth|migrasi|libur|undang)/.test(a))) Data.c[k].basi = true; }); if (r.vd0 && API.vd && r.vd0 !== API.vd) setTimeout(() => Router.diam(), 60); API.vd = r.vd || API.vd;   // ada perubahan dari orang lain sebelum penyimpanan ini: segarkan layar
   /* Masih ada penyimpanan lain yang berjalan: balasan ini belum memuatnya, jadi layar dibiarkan dan data diambil ulang setelah semuanya selesai. */
   if (Tulis.kirim) { Tulis.tunda = true; return r.data; }
-  (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data); });
+  (r.sesudah || []).forEach((x, i) => { if (x.ok) Data.taruh(o.sesudah[i][0], o.sesudah[i][1], x.data, r.t); });
   const b = (r.sesudah || []).findIndex((x, i) => x.ok && o.sesudah[i][0] === 'boot'); if (b >= 0) Sesi.pasang(r.sesudah[b].data);
   if (Tulis.tunda) { Tulis.tunda = false; setTimeout(() => { Data.basikan(); if (Sesi.b) Data.jaring('boot', {}, 'boot|{}', true); Router.diam(); }, 50); }
   return r.data;
@@ -209,17 +219,20 @@ const Router = {
     const s = ++this.seq, ctx = this.kini = { id: u.id, arg: u.arg, q: u.q, hal: hl, s: hl.st = hl.st || {}, seq: s }; if (hl.masuk) hl.masuk(ctx); Shell.tandai(u.id); document.title = hl.judul + ' - ' + (Sesi.b ? Sesi.b.studio.nama : 'SISOG'); scrollTo(0, 0);
     const perlu = hl.muat ? hl.muat(ctx) : [], ada = perlu.every(([a, p]) => Data.lihat(a, p) !== undefined); ctx.perlu = perlu;
     if (ada) { this.gambar(ctx, true); perlu.forEach(([a, p]) => Q(a, p)); return; }
-    const t = setTimeout(() => { if (s === this.seq) $('#isi').innerHTML = bingkaiAtur(u.id, (hl.awal && hl.awal(ctx)) || UI.kerangka()); }, 60);
-    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) this.gambar(ctx, true); } catch (e) { if (s === this.seq) $('#isi').innerHTML = bingkaiAtur(u.id, h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`); } finally { clearTimeout(t); }
+    const t = setTimeout(() => { if (s === this.seq) $('#isi')._isi = '', $('#isi').innerHTML = bingkaiAtur(u.id, (hl.awal && hl.awal(ctx)) || UI.kerangka()); }, 60);
+    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) this.gambar(ctx, true); } catch (e) { if (s === this.seq) $('#isi')._isi = '', $('#isi').innerHTML = bingkaiAtur(u.id, h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`); } finally { clearTimeout(t); }
   },
-  gambar(ctx, baru) {
+  gambar(ctx, baru, latar) {
     const el = $('#isi'), d = (ctx.perlu || []).map(([a, p]) => Data.lihat(a, p)); if (d.some(x => x === undefined)) return;
     el.inert = ctx.id === 'tugas' && !!(d[1] && d[1].sementara);   /* task baru masih dikirim: boleh dilihat, belum boleh diubah */
-    const f = () => { el.innerHTML = bingkaiAtur(ctx.id, ctx.hal.isi(ctx, ...d)); }; if (baru) { f(); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } else ingatIsian(el, f); if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka();
+    const isi = String(bingkaiAtur(ctx.id, ctx.hal.isi(ctx, ...d)));
+    /* Penyegaran di latar yang isinya sama tidak menyentuh layar, jadi HP tidak bekerja sia-sia dan tampilan tidak berkedip. */
+    if (latar && el._isi === isi && (!ctx.hal.pasang || ctx.hal.aman)) { if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka(); return; }
+    const f = () => { el.innerHTML = isi; el._isi = isi; }; if (baru) { f(); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; } else ingatIsian(el, f); if (ctx.hal.pasang) ctx.hal.pasang(ctx, ...d); Shell.angka();
   },
   /* Gambar ulang halaman aktif tanpa kedip. Halaman formulir (beku) tidak disentuh. */
   ulang() { const c = this.kini; if (c && !c.hal.beku) { c.perlu = c.hal.muat ? c.hal.muat(c) : []; if (c.perlu.every(([a, p]) => Data.lihat(a, p) !== undefined)) { this.gambar(c); c.perlu.forEach(([a, p]) => { const e = Data.c[Data.k(a, p)]; if (e.basi) Q(a, p); }); } else this.tampil(); } },
-  diam: ketuk(() => { const c = Router.kini; if (!c || !Sesi.b) return; Shell.angka(); if (!c.hal.beku) { c.perlu.forEach(([a, p]) => { const e = Data.c[Data.k(a, p)]; if (e && e.basi) Q(a, p); }); Router.gambar(c); } }, 60)
+  diam: ketuk(() => { const c = Router.kini; if (!c || !Sesi.b) return; Shell.angka(); if (!c.hal.beku) { c.perlu.forEach(([a, p]) => { const e = Data.c[Data.k(a, p)]; if (e && e.basi) Q(a, p); }); Router.gambar(c, false, true); } }, 60)
 };
 const pergi = x => { if (location.hash === x) Router.tampil(); else location.hash = x; };
 
