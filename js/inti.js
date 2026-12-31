@@ -21,16 +21,16 @@ const keMs = s => { if (!s) return 0; const [d, j] = String(s).replace('T', ' ')
 const geser = (tgl, n) => wkt(keMs(tgl + ' 12:00') + n * 864e5).slice(0, 10);
 const BLN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'], HR = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const dow = tgl => new Date(keMs(tgl + ' 12:00') + OFS).getUTCDay();
-const tglP = s => { if (!s) return '-'; const a = s.slice(0, 10).split('-'); return +a[2] + ' ' + BLN[a[1] - 1].slice(0, 3) + (a[0] === hariIni().slice(0, 4) ? '' : ' ' + a[0]); };
+const tglP = s => { if (!s) return '-'; if (s.startsWith('9999')) return 'Tanpa batas'; const a = s.slice(0, 10).split('-'); return +a[2] + ' ' + BLN[a[1] - 1].slice(0, 3) + (a[0] === hariIni().slice(0, 4) ? '' : ' ' + a[0]); };
 const tglL = s => { const a = s.slice(0, 10).split('-'); return HR[dow(s.slice(0, 10))] + ', ' + +a[2] + ' ' + BLN[a[1] - 1] + ' ' + a[0]; };
-const jamP = s => (s || '').slice(11, 16), tglJam = s => s ? tglP(s) + ', ' + jamP(s) : '-';
+const jamP = s => (s || '').slice(11, 16), tglJam = s => s && s.startsWith('9999') ? 'Tanpa batas waktu' : s ? tglP(s) + ', ' + jamP(s) : '-';
 const lalu = s => { const d = (kini() - keMs(s)) / 60000; return d < 1 ? 'Baru saja' : d < 60 ? Math.floor(d) + ' menit lalu' : s.slice(0, 10) === hariIni() ? 'Hari ini, ' + jamP(s) : s.slice(0, 10) === geser(hariIni(), -1) ? 'Kemarin, ' + jamP(s) : tglJam(s); };
 const jamT = j => { j = num(j); const m = Math.round(j * 60); return m < 60 ? m + ' menit' : Math.floor(m / 60) + ' jam' + (m % 60 ? ' ' + m % 60 + ' menit' : ''); };
 
 /* ---------- Penyimpanan sesi: mengikuti pilihan Ingat Saya ---------- */
 const Simpan = {
   ambil(k) { try { return JSON.parse(sessionStorage.getItem('sisog_' + k) || localStorage.getItem('sisog_' + k)); } catch (e) { return null; } },
-  taruh(k, v) { try { (this.awet() ? localStorage : sessionStorage).setItem('sisog_' + k, JSON.stringify(v)); } catch (e) { } },
+  taruh(k, v) { try { (this.awet() ? localStorage : sessionStorage).setItem('sisog_' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   awet() { try { return localStorage.getItem('sisog_ingat') === '1'; } catch (e) { return false; } },
   hapus() { try { [localStorage, sessionStorage].forEach(s => Object.keys(s).filter(k => /^sisog_(token|data|boot)/.test(k)).forEach(k => s.removeItem(k))); } catch (e) { } }
 };
@@ -114,14 +114,15 @@ const Data = {
   },
   basikan(awal) { Object.keys(this.c).forEach(k => { if (!awal || k.startsWith(awal)) this.c[k].basi = true; }); },
   siapkan(list) { list.forEach(([a, p]) => { const k = this.k(a, p); if (!this.c[k] && !this.jalan[k]) this.jaring(a, p, k, 2); }); },
-  simpan: ketuk(() => (window.requestIdleCallback || setTimeout)(() => { if (!API.token) return; const o = {}; Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas|laporan|audit)/.test(k)).sort((a, b) => Data.c[b].t - Data.c[a].t).slice(0, 60).forEach(k => { o[k] = Data.c[k]; }); Simpan.taruh('data', { u: Sesi.id, o }); }), 900),
+  simpan: ketuk(() => (window.requestIdleCallback || setTimeout)(() => { if (!API.token) return; /* Halaman didahulukan, rincian task menyusul. Jika penyimpanan HP penuh, simpan lebih sedikit agar aplikasi tetap terbuka seketika. */
+    const rt = k => k.startsWith('task.detail'), l = Object.keys(Data.c).filter(k => !/^(chat\.pesan|foto|berkas)/.test(k) && !(/^(laporan|audit)/.test(k) && JSON.stringify(Data.c[k].d).length > 250000)).sort((a, b) => rt(a) - rt(b) || Data.c[b].t - Data.c[a].t); [110, 60, 25].some(n => { const o = {}; l.slice(0, n).forEach(k => { o[k] = Data.c[k]; }); return Simpan.taruh('data', { u: Sesi.id, o }); }); }), 900),
   pulih() { const s = Simpan.ambil('data'); if (s && s.u === Sesi.id) Object.keys(s.o).forEach(k => { this.c[k] = Object.assign(s.o[k], { basi: true, s: undefined }); }); }
 };
 const Q = (a, p) => Data.ambil(a, p);
 /* Tulis. o.sesudah = daftar baca yang ikut dikembalikan dalam panggilan yang sama. */
 let _rid = 0;
 /* Penyimpanan yang hanya menyentuh datanya sendiri tidak membuat data lain diambil ulang. */
-const HANYA = { kas: /^(kas|notif|audit)/, progres: /^progres/, chat: /^(chat|notif)/, notif: /^notif/ };
+const HANYA = { kas: /^(kas|notif|audit)/, progres: /^progres/, chat: /^(chat|notif)/, notif: /^notif/, harian: /^(harian|notif)/, umum: /^(umum|notif)/ };
 /* Penyimpanan yang sedang berjalan. Jendela isian langsung disembunyikan agar bisa lanjut bekerja, dan muncul kembali dengan isinya jika server menolak. */
 const Tulis = {
   /* Penyimpanan sejenis dikirim berurutan, sehingga klik cepat berkali-kali tetap tersimpan sesuai urutannya. */
@@ -258,6 +259,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Tab') document.docume
 /* Ukuran tampilan. Otomatis: laptop dan monitor selalu memuat tata letak selebar 1707 piksel, sehingga proporsinya sama di semua layar. */
 const Ukuran = {
   z: 1, v: 'otomatis', awal() { this.pasang(Simpan.ambil('ukuran') || 'otomatis'); },
-  pasang(v) { this.v = v || 'otomatis'; try { localStorage.setItem('sisog_ukuran', JSON.stringify(this.v)); } catch (e) { } const n = parseFloat(this.v), z = innerWidth <= 860 ? 1 : n ? n / 100 : Math.min(1.25, Math.max(.9, innerWidth / 1707)), r = document.documentElement; this.z = Math.round(z * 1000) / 1000; r.style.zoom = this.z === 1 ? '' : this.z; r.style.setProperty('--z', this.z); }
+  /* coba = hanya pratinjau, belum disimpan. */
+  pasang(v, coba) { this.v = v || 'otomatis'; if (!coba) try { localStorage.setItem('sisog_ukuran', JSON.stringify(this.v)); } catch (e) { } const n = parseFloat(this.v), z = innerWidth <= 860 ? 1 : n ? n / 100 : Math.min(1.25, Math.max(.9, innerWidth / 1707)), r = document.documentElement; this.z = Math.round(z * 1000) / 1000; r.style.zoom = this.z === 1 ? '' : this.z; r.style.setProperty('--z', this.z); }
 };
-addEventListener('resize', () => Ukuran.pasang(Ukuran.v));
+addEventListener('resize', () => Ukuran.pasang(Ukuran.v, true));

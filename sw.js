@@ -1,7 +1,7 @@
 /* sw.js - Berkas aplikasi disimpan di perangkat. Data dari server tidak pernah disimpan di sini.
    Naikkan VERSI dan angka ?v= di index.html serta daftar ASET setiap kali berkas frontend diubah. */
-const VERSI = 'sisog-1.9.0';
-const ASET = ['./', './index.html', './manifest.json', './css/app.css?v=1.9.0', './js/config.js', './js/ikon.js?v=1.9.0', './js/inti.js?v=1.9.0', './js/bagian.js?v=1.9.0', './js/hal-akun.js?v=1.9.0', './js/hal-task.js?v=1.9.0', './js/hal-harian.js?v=1.9.0', './js/hal-rencana.js?v=1.9.0', './js/hal-tim.js?v=1.9.0', './js/hal-kas.js?v=1.9.0', './js/hal-kelola.js?v=1.9.0', './js/kode-pengirim.js?v=1.9.0', './js/hal-atur.js?v=1.9.0', './js/app.js?v=1.9.0', './img/login.webp', './img/ikon-192.png', './img/ikon.svg', './fonts/jakarta.woff2'];
+const VERSI = 'sisog-2.0.0';
+const ASET = ['./', './index.html', './manifest.json', './css/app.css?v=2.0.0', './js/config.js', './js/ikon.js?v=2.0.0', './js/inti.js?v=2.0.0', './js/bagian.js?v=2.0.0', './js/hal-akun.js?v=2.0.0', './js/hal-task.js?v=2.0.0', './js/hal-harian.js?v=2.0.0', './js/hal-rencana.js?v=2.0.0', './js/hal-tim.js?v=2.0.0', './js/hal-kas.js?v=2.0.0', './js/hal-kelola.js?v=2.0.0', './js/hal-lain.js?v=2.0.0', './js/kode-pengirim.js?v=2.0.0', './js/hal-atur.js?v=2.0.0', './js/app.js?v=2.0.0', './img/login.webp', './img/ikon-192.png', './img/ikon.svg', './fonts/jakarta.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSI).then(c => c.addAll(ASET.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('sisog-') && x !== VERSI && x !== 'sisog-media' && x !== 'sisog-ikon').map(x => caches.delete(x)))).then(() => self.clients.claim())); });
 /* Pengingat absen yang diketuk membuka halaman Absensi. */
