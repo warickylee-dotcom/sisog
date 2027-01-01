@@ -18,6 +18,8 @@ const Kas = {
 };
 const donatKas = (l, total) => { let s = 0; const R = 52, C = 2 * Math.PI * R; return h`<svg viewBox="0 0 150 150" class="kdn" role="img" aria-label="Pembagian pengeluaran"><circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--kg)" stroke-width="28"/>${total > 0 && l.map(x => { const p = x[1] / total * C, o = h`<circle cx="75" cy="75" r="${R}" fill="none" stroke="${x[2]}" stroke-width="28" stroke-dasharray="${Math.max(p - (l.length > 1 ? 1.5 : 0), .5)} ${C}" stroke-dashoffset="${-s}" transform="rotate(-90 75 75)" data-tip="${x[0]}: ${rp(x[1])}"/>`; s += p; return o; })}<text x="75" y="72" text-anchor="middle" font-size="9" fill="var(--kr)">Total</text><text x="75" y="86" text-anchor="middle" font-size="13" font-weight="700" fill="var(--kt)">${rpS(total)}</text></svg>`; };
 Hal.kas = {
+  /* Awal tahun: bulan sebelumnya ada di data tahun lalu. */
+  tetangga: c => hariIni().slice(5, 7) <= '02' ? [Kas.k(String(+hariIni().slice(0, 4) - 1))] : [],
   judul: 'Kas Kecil', boleh: Kas.boleh, tahun: s => { const [a, b] = periode(s.p, s.d); return s.p === 'minggu' ? b.slice(0, 4) : a.slice(0, 4); },
   masuk(c) { const s = c.s; s.p = s.p || 'bulan'; s.d = s.d || hariIni(); s.f = s.f || {}; s.n = 10; try { s.w = localStorage.getItem('sisog_kas_warna') || 'hijau'; } catch (e) { s.w = 'hijau'; } }, muat: c => [Kas.k(Hal.kas.tahun({ p: 'bulan', d: hariIni(), ...(c.s || {}) }))],
   isi(c, d) {

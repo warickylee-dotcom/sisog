@@ -122,7 +122,7 @@ const Q = (a, p) => Data.ambil(a, p);
 /* Tulis. o.sesudah = daftar baca yang ikut dikembalikan dalam panggilan yang sama. */
 let _rid = 0;
 /* Penyimpanan yang hanya menyentuh datanya sendiri tidak membuat data lain diambil ulang. */
-const HANYA = { kas: /^(kas|notif|audit)/, progres: /^progres/, chat: /^(chat|notif)/, notif: /^notif/, harian: /^(harian|notif)/, umum: /^(umum|notif)/ };
+const HANYA = { kas: /^(kas|notif|audit)/, progres: /^progres/, chat: /^(chat|notif)/, notif: /^notif/, harian: /^(harian|notif)/, umum: /^(umum|notif)/, jadwal: /^(jadwal|notif)/ };
 /* Penyimpanan yang sedang berjalan. Jendela isian langsung disembunyikan agar bisa lanjut bekerja, dan muncul kembali dengan isinya jika server menolak. */
 const Tulis = {
   /* Penyimpanan sejenis dikirim berurutan, sehingga klik cepat berkali-kali tetap tersimpan sesuai urutannya. */
@@ -219,10 +219,12 @@ const Router = {
     if (this.kini && this.kini.hal.lepas) this.kini.hal.lepas(this.kini); while (UI.tumpukan.length) UI.tumpukan[0].tutup();
     const s = ++this.seq, ctx = this.kini = { id: u.id, arg: u.arg, q: u.q, hal: hl, s: hl.st = hl.st || {}, seq: s }; if (hl.masuk) hl.masuk(ctx); Shell.tandai(u.id); document.title = hl.judul + ' - ' + (Sesi.b ? Sesi.b.studio.nama : 'SISOG'); scrollTo(0, 0);
     const perlu = hl.muat ? hl.muat(ctx) : [], ada = perlu.every(([a, p]) => Data.lihat(a, p) !== undefined); ctx.perlu = perlu;
-    if (ada) { this.gambar(ctx, true); perlu.forEach(([a, p]) => Q(a, p)); return; }
+    if (ada) { this.gambar(ctx, true); perlu.forEach(([a, p]) => Q(a, p)); this.tetangga(ctx); return; }
     const t = setTimeout(() => { if (s === this.seq) $('#isi')._isi = '', $('#isi').innerHTML = bingkaiAtur(u.id, (hl.awal && hl.awal(ctx)) || UI.kerangka()); }, 60);
-    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) this.gambar(ctx, true); } catch (e) { if (s === this.seq) $('#isi')._isi = '', $('#isi').innerHTML = bingkaiAtur(u.id, h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`); } finally { clearTimeout(t); }
+    try { await Promise.all(perlu.map(([a, p]) => Q(a, p))); if (s === this.seq) { this.gambar(ctx, true); this.tetangga(ctx); } } catch (e) { if (s === this.seq) $('#isi')._isi = '', $('#isi').innerHTML = bingkaiAtur(u.id, h`<div class="k">${UI.kosong('cloud-off', e.message, h`<button class="b u" data-g="ulang">Coba lagi</button>`)}</div>`); } finally { clearTimeout(t); }
   },
+  /* Periode dan percakapan yang paling mungkin dibuka berikutnya diambil lebih dulu, setelah halaman tampil. */
+  tetangga(c) { if (c.hal.tetangga && !LIHAT) setTimeout(() => { if (this.kini === c && API.token) try { Data.siapkan(c.hal.tetangga(c)); } catch (e) { } }, 900); },
   gambar(ctx, baru, latar) {
     const el = $('#isi'), d = (ctx.perlu || []).map(([a, p]) => Data.lihat(a, p)); if (d.some(x => x === undefined)) return;
     el.inert = ctx.id === 'tugas' && !!(d[1] && d[1].sementara);   /* task baru masih dikirim: boleh dilihat, belum boleh diubah */
